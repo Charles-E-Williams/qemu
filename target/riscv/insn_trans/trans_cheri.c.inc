@@ -602,11 +602,12 @@ static bool trans_jalr_cap(DisasContext *ctx, arg_jalr_cap *a)
         TCGv_i32 taken = tcg_const_i32(1);
         uint32_t type;
 
-        if (a->rd == 0) {
-            type = (a->rs1 == 1) ? BRANCH_RETURN : BRANCH_INDIRECT;
-        } else {
+        if (a->rd == 1) {
             type = BRANCH_CJALR;
+        } else {
+            type = (a->rd == 0 && a->rs1 == 1) ? BRANCH_RETURN : BRANCH_INDIRECT;
         }
+        
         TCGv_i32 type_val = tcg_const_i32(type);
         gen_helper_qemu_log_instr_branch(cpu_env, taken, type_val);
         tcg_temp_free_i32(taken);

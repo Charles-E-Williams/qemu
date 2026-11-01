@@ -81,7 +81,7 @@ static bool trans_jal(DisasContext *ctx, arg_jal *a)
         }
         if (qemu_ctx_logging_enabled(ctx)) {
             TCGv_i32 taken = tcg_const_i32(1);
-            uint32_t type = (a->rd == 0) ? BRANCH_DIRECT_JUMP : BRANCH_CJAL;
+            uint32_t type =  (a->rd == 1) ? BRANCH_CJAL : BRANCH_DIRECT_JUMP;
             TCGv_i32 type_val = tcg_const_i32(type);
             gen_helper_qemu_log_instr_branch(cpu_env, taken, type_val);
             tcg_temp_free_i32(taken);
@@ -101,7 +101,7 @@ static bool trans_jal(DisasContext *ctx, arg_jal *a)
     }
     if (qemu_ctx_logging_enabled(ctx)) {
         TCGv_i32 taken = tcg_const_i32(1);
-        uint32_t type = (a->rd == 0) ? BRANCH_DIRECT_JUMP : BRANCH_DIRECT_CALL;
+        uint32_t type = (a->rd == 1) ? BRANCH_DIRECT_CALL : BRANCH_DIRECT_JUMP;
         TCGv_i32 type_val = tcg_const_i32(type);
         gen_helper_qemu_log_instr_branch(cpu_env, taken, type_val);
         tcg_temp_free_i32(taken);
@@ -134,10 +134,10 @@ static bool trans_jalr(DisasContext *ctx, arg_jalr *a)
             uint32_t type;
 
             // Apply the same logic as non-CHERI mode
-            if (a->rd == 0) {
-                type = (a->rs1 == 1) ? BRANCH_RETURN : BRANCH_INDIRECT;
-            } else {
+            if (a->rd == 1) {
                 type = BRANCH_CJALR;
+            } else {
+                type = (a->rd == 0 && a->rs1 == 1) ? BRANCH_RETURN : BRANCH_INDIRECT;
             }
 
             TCGv_i32 type_val = tcg_const_i32(type);
@@ -167,10 +167,10 @@ static bool trans_jalr(DisasContext *ctx, arg_jalr *a)
         TCGv_i32 taken = tcg_const_i32(1);
         uint32_t type;
 
-        if (a->rd == 0) {
-            type = (a->rs1 == 1) ? BRANCH_RETURN : BRANCH_INDIRECT;
-        } else {
+        if (a->rd == 1) {
             type = BRANCH_INDIRECT_CALL;
+        } else {
+            type = (a->rd == 0 && a->rs1 == 1) ? BRANCH_RETURN : BRANCH_INDIRECT;
         }
 
         TCGv_i32 type_val = tcg_const_i32(type);
