@@ -4415,7 +4415,7 @@ SRST
 ERST
 
 DEF("simpoints", HAS_ARG, QEMU_OPTION_simpoints,
-    "-simpoints file=SIMPOINTS_FILE[,interval=INTERVAL_SIZE][,warmup=WARMUP_INSTRUCTIONS][,format=FORMAT][,start_pc=START_PC][,filter=process|none]\n"
+    "-simpoints file=SIMPOINTS_FILE[,interval=INTERVAL_SIZE][,warmup=WARMUP_INSTRUCTIONS][,format=interval|pc|range][,start_pc=START_PC][,filter=process|none]\n"
     "               Enable tracing using the SimPoints methodology\n"
     "               file=SIMPOINTS_FILE: path to the SimPoints file\n" 
     "               interval=INTERVAL_SIZE: SimPoints interval size (default 1B)\n"
@@ -4423,6 +4423,8 @@ DEF("simpoints", HAS_ARG, QEMU_OPTION_simpoints,
     "               format=FORMAT: 'pc' for PC-based or 'interval' for interval-based (default)\n"
     "                 PC format: PC execution_count interval_number per line\n"
     "                 Interval format: interval_number per line\n"
+    "                 Range format: START END per line (instruction counts, END exclusive),\n"
+    "                   e.g. windows mapped from another binary of the same program\n"
     "               start_pc=START_PC: PC address where tracing should begin (e.g., main function)\n"
     "               filter=process: count and trace only user instructions of the process\n"
     "                 that reaches START_PC (all of its threads); default none (all user code).\n"

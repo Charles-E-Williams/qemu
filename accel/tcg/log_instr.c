@@ -101,6 +101,7 @@ extern GArray *debug_regions;
 
 extern GArray *simpoints;
 extern GArray *adjusted_simpoints; //adjusted_simpoints = simpoints if we have no warmup
+extern GArray *simpoint_ends;      /* exclusive end of each window */
 
 extern GArray *simpoint_pcs;   
 static GHashTable *pc_exec_count_map = NULL;
@@ -1190,7 +1191,7 @@ static interval_match_t find_active_interval(uint64_t instr_count)
     for (int i = 0; i < simpoints->len; i++) {
         uint64_t adj_start = g_array_index(adjusted_simpoints, uint64_t, i);
         uint64_t start     = g_array_index(simpoints, uint64_t, i);
-        uint64_t end       = start + INTERVAL_SIZE - 1;
+        uint64_t end       = g_array_index(simpoint_ends, uint64_t, i) - 1;
 
         if (instr_count >= adj_start && instr_count <= end) {
             m.should_trace = true;
@@ -1264,9 +1265,9 @@ static uint64_t simpoint_end_of_last_interval(void)
     uint64_t last = 0;
 
     for (int i = 0; i < simpoints->len; i++) {
-        last = MAX(last, g_array_index(simpoints, uint64_t, i));
+        last = MAX(last, g_array_index(simpoint_ends, uint64_t, i));
     }
-    return last + INTERVAL_SIZE;
+    return last;
 }
 
 /*
@@ -1510,6 +1511,34 @@ static void simpoint_bbv_close(void)
         return;
     }
     qemu_simpoint_bbv_mask = 0;
+
+    /*
+     * The partial last interval is not a SimPoint vector, but it is written
+     * to FILE.tail (same format) so whole-run block counts are exact, e.g.
+     * for matching blocks between two binaries of the same program.
+     */
+    {
+        bool any = false;
+        for (guint i = 0; i < bbv_cells->len && !any; i++) {
+            any = ((SimpointBBVCell *)g_ptr_array_index(bbv_cells, i))->weight != 0;
+        }
+        for (int i = 0; any && i < bbv_nouts; i++) {
+            SimpointBBVOut *o = &bbv_outs[i];
+            g_autofree char *tail_path = g_strdup_printf("%s.tail", o->path);
+            gzFile main_out = o->out;
+            gzFile tail = gzopen(tail_path, "w");
+            if (tail) {
+                o->out = tail;
+                simpoint_bbv_dump_one(o);
+                gzclose(tail);
+                o->out = main_out;
+            }
+        }
+        for (guint i = 0; i < bbv_cells->len; i++) {
+            ((SimpointBBVCell *)g_ptr_array_index(bbv_cells, i))->weight = 0;
+        }
+    }
+
     for (int i = 0; i < bbv_nouts; i++) {
         SimpointBBVOut *o = &bbv_outs[i];
         g_autofree char *map_path = g_strdup_printf("%s.blocks", o->path);
@@ -1539,8 +1568,8 @@ static void simpoint_bbv_close(void)
             fclose(map);
         }
         fprintf(stderr, "SimPoint BBV: %" PRIu64 " intervals, %u blocks "
-                "written to %s (partial last interval discarded)\n",
-                bbv_intervals, o->next_id, o->path);
+                "written to %s (partial last interval in %s.tail)\n",
+                bbv_intervals, o->next_id, o->path, o->path);
     }
 }
 
@@ -1754,8 +1783,7 @@ static bool handle_interval_simpoints(CPUArchState *env, cpu_log_instr_info_t *i
         /* Progress through the traced window (warmup included). */
         {
             uint64_t adj = g_array_index(adjusted_simpoints, uint64_t, m.idx);
-            uint64_t end = g_array_index(simpoints, uint64_t, m.idx) +
-                           INTERVAL_SIZE;
+            uint64_t end = g_array_index(simpoint_ends, uint64_t, m.idx);
             uint64_t step = MAX((end - adj) / SIMPOINT_TRACE_PROGRESS_STEPS, 1);
             uint64_t done = sp_state.instr_count - adj;
 

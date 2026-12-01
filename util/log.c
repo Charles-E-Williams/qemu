@@ -36,6 +36,7 @@ static int log_append = 0;
 GArray *debug_regions;
 GArray *simpoints;
 GArray *adjusted_simpoints;
+GArray *simpoint_ends;   /* exclusive end of each window (icount) */
 GArray *simpoint_pcs;   
 uint64_t INTERVAL_SIZE;
 uint64_t START_PC = 0;
@@ -290,6 +291,7 @@ static bool parse_interval_simpoints(gchar **lines, uint64_t start_pc, uint64_t 
     g_autoptr(GArray) temp = g_array_new(FALSE, TRUE, sizeof(uint64_t));
     simpoints = g_array_new(FALSE, TRUE, sizeof(uint64_t));
     adjusted_simpoints = g_array_new(FALSE, TRUE, sizeof(uint64_t));
+    simpoint_ends = g_array_new(FALSE, TRUE, sizeof(uint64_t));
 
     for (int i = 0; lines[i] != NULL; i++) {
         uint64_t interval_num;
@@ -331,8 +333,10 @@ static bool parse_interval_simpoints(gchar **lines, uint64_t start_pc, uint64_t 
             }
         }
 
+        uint64_t end = start + INTERVAL_SIZE;
         g_array_append_val(simpoints, start);
         g_array_append_val(adjusted_simpoints, adjusted_start);
+        g_array_append_val(simpoint_ends, end);
     }
 
     fprintf(stderr, "Loaded %u interval-based simpoints\n", simpoints->len);
@@ -341,6 +345,52 @@ static bool parse_interval_simpoints(gchar **lines, uint64_t start_pc, uint64_t 
         fprintf(stderr, "Tracing will begin at start_pc: 0x%" PRIx64 "\n", start_pc);
     }
 
+    return true;
+}
+
+/*
+ * format=range: one window per line, "START END" in retired user instructions
+ * counted from start_pc (END exclusive), strictly increasing and
+ * non-overlapping. Used for windows mapped from another binary (cross-ISA
+ * SimPoint correlation), whose starts and lengths are not multiples of the
+ * interval size. warmup= works as in interval mode (never reaches back into
+ * the previous window).
+ */
+static bool parse_range_simpoints(gchar **lines, uint64_t start_pc, uint64_t warmup, Error **errp)
+{
+    uint64_t prev_end = 0;
+    simpoints = g_array_new(FALSE, TRUE, sizeof(uint64_t));
+    adjusted_simpoints = g_array_new(FALSE, TRUE, sizeof(uint64_t));
+    simpoint_ends = g_array_new(FALSE, TRUE, sizeof(uint64_t));
+
+    for (int i = 0; lines[i] != NULL; i++) {
+        uint64_t start, end, adjusted_start;
+        gchar *line = g_strstrip(lines[i]);
+
+        if (line[0] == '\0' || line[0] == '#')
+            continue;
+        if (sscanf(line, "%" SCNu64 " %" SCNu64, &start, &end) != 2 || end <= start) {
+            error_setg(errp, "Invalid range line (want 'START END', END > START): %s", line);
+            return false;
+        }
+        if (simpoints->len && start < prev_end) {
+            error_setg(errp, "Range windows must be increasing and non-overlapping: %s", line);
+            return false;
+        }
+        adjusted_start = start;
+        if (warmup > 0) {
+            uint64_t gap = start - prev_end;   /* prev_end is 0 for the first window */
+            adjusted_start = (warmup > gap) ? prev_end : start - warmup;
+        }
+        g_array_append_val(simpoints, start);
+        g_array_append_val(adjusted_simpoints, adjusted_start);
+        g_array_append_val(simpoint_ends, end);
+        prev_end = end;
+    }
+    fprintf(stderr, "Loaded %u range simpoints\n", simpoints->len);
+    if (start_pc != 0) {
+        fprintf(stderr, "Tracing will begin at start_pc: 0x%" PRIx64 "\n", start_pc);
+    }
     return true;
 }
 
@@ -451,6 +501,10 @@ void qemu_set_simpoints(const char *simpoints_arg, Error **errp)
         g_array_free(adjusted_simpoints, TRUE);
         simpoints = NULL;
         adjusted_simpoints = NULL;
+        if (simpoint_ends) {
+            g_array_free(simpoint_ends, TRUE);
+            simpoint_ends = NULL;
+        }
     } if (simpoint_pcs) {
         g_array_free(simpoint_pcs, TRUE);
         simpoint_pcs = NULL;
@@ -470,6 +524,7 @@ void qemu_set_simpoints(const char *simpoints_arg, Error **errp)
         SIMPOINT_BBV_PATH = g_steal_pointer(&bbv_path);
         simpoints = g_array_new(FALSE, TRUE, sizeof(uint64_t));
         adjusted_simpoints = g_array_new(FALSE, TRUE, sizeof(uint64_t));
+        simpoint_ends = g_array_new(FALSE, TRUE, sizeof(uint64_t));
         fprintf(stderr, "SimPoint BBV profiling: interval %" PRIu64
                 ", output %s\n", interval, SIMPOINT_BBV_PATH);
         return;
@@ -482,6 +537,15 @@ void qemu_set_simpoints(const char *simpoints_arg, Error **errp)
         if (!parse_pc_simpoints(lines, start_pc, warmup, errp)) {
             g_array_free(simpoint_pcs, TRUE);
             simpoint_pcs = NULL;
+        }
+    } else if (strcmp(format, "range") == 0) {
+        if (!parse_range_simpoints(lines, start_pc, warmup, errp)) {
+            g_array_free(simpoints, TRUE);
+            g_array_free(adjusted_simpoints, TRUE);
+            g_array_free(simpoint_ends, TRUE);
+            simpoints = NULL;
+            adjusted_simpoints = NULL;
+            simpoint_ends = NULL;
         }
     } else {
         if (!parse_interval_simpoints(lines, start_pc, warmup, errp)) {
